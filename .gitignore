@@ -1,0 +1,6 @@
+# PlatformIO build output and downloaded libraries
+.pio/
+.vscode/
+# Full flash dump of the stock firmware: large and device-specific
+backup/
+*.tmp

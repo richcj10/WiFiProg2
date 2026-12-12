@@ -1,0 +1,7 @@
+# ESP-Prog-2 layout: one 1.5 MB app (no OTA), ~2.4 MB LittleFS image store.
+# nvs stays at 0x9000 so saved Wi-Fi credentials survive the layout change.
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x5000
+factory,  app,  factory,  0x10000,  0x180000
+spiffs,   data, spiffs,   0x190000, 0x260000
+coredump, data, coredump, 0x3F0000, 0x10000
