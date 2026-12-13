@@ -23,6 +23,8 @@
 #include "replay.h"
 #include "store.h"
 #include "term.h"
+#include "vtarget.h"
+#include "display.h"
 #include "web.h"
 
 AvrIsp isp;
@@ -129,6 +131,8 @@ void setup() {
   Serial.setTxTimeoutMs(50);  // brief wait when the buffer is full, never hang without a host
 
   ledsBegin();
+  vtargetBegin();
+  displayBegin();
   pinMode(pins::BTN_BOOT, INPUT_PULLUP);
 
   bridge.begin();
@@ -149,5 +153,7 @@ void loop() {
   updateServices();
   checkWipeButton();
   ledsLoop();
+  vtargetLoop();
+  displayLoop();
   delay(2);
 }

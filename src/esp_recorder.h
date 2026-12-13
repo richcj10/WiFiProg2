@@ -12,6 +12,19 @@
 // Recording never interferes with the bridge: on any storage problem it just stops recording.
 class EspRecorder {
  public:
+  // Live esptool write progress, tracked even when recording has stopped.
+  struct Progress {
+    bool writing = false;    // between FLASH_BEGIN and FLASH_END
+    uint32_t offset = 0;     // flash address of the region being written
+    uint32_t blocks = 0;     // blocks in this region
+    uint32_t done = 0;       // blocks sent so far
+    uint8_t regions = 0;     // regions started this session
+    uint32_t endedAtMs = 0;  // millis() when a session that wrote something ended
+    uint32_t savedId = 0;    // image id it was stored as, 0 if not stored
+    uint8_t pct() const { return blocks ? static_cast<uint8_t>(min<uint32_t>(100, 100 * done / blocks)) : 0; }
+  };
+  Progress progress() const { return prog_; }
+
   void begin();
   void host(const uint8_t* d, size_t n);    // bytes going to the target
   void target(const uint8_t* d, size_t n);  // bytes coming from the target
@@ -36,4 +49,5 @@ class EspRecorder {
   uint32_t segBlocks_ = 0, nextSeq_ = 0;
   uint32_t lastReadReg_ = 0;
   uint32_t md5Addr_ = 0, md5Len_ = 0;
+  Progress prog_;
 };

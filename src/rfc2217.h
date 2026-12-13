@@ -13,6 +13,7 @@ class Rfc2217Server {
   void begin();
   void serve(WiFiClient& client);  // blocks until the client disconnects
   uint32_t baud() const { return baud_; }
+  EspRecorder::Progress flashProgress() const { return recorder_.progress(); }
 
  private:
   void onNetByte(uint8_t b);
@@ -21,6 +22,9 @@ class Rfc2217Server {
   void reply(uint8_t cmd, const uint8_t* data, size_t len);
   void sendRaw(const uint8_t* data, size_t len);
   void applyControlLines();
+  void serviceControlLines();
+  void setEnLow(bool low);
+  void setIo0Low(bool low);
   void releaseTarget();
 
   enum class St { Data, Iac, Opt, Sb, SbIac };
@@ -34,6 +38,13 @@ class Rfc2217Server {
   bool dtr_ = false;
   bool rts_ = false;
   bool paused_ = false;
+  // Actual pin state and the timed releases that stand in for the EN capacitor.
+  bool enLow_ = false;
+  bool io0Low_ = false;
+  bool enReleasePending_ = false;
+  uint32_t enReleaseAt_ = 0;
+  bool io0Hold_ = false;
+  uint32_t io0HoldUntil_ = 0;
   uint32_t baud_ = 115200;
   EspRecorder recorder_;  // saves what esptool flashes through the bridge
 };

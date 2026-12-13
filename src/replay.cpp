@@ -7,6 +7,7 @@
 #include "console.h"
 #include "esp_loader.h"
 #include "store.h"
+#include "vtarget.h"
 
 namespace {
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
@@ -26,6 +27,7 @@ struct Job {
   uint8_t pct = 0;
   uint32_t startedMs = 0;
   uint32_t elapsedMs = 0;
+  uint32_t endedAtMs = 0;
 } job;
 SemaphoreHandle_t jobLock;
 
@@ -57,6 +59,7 @@ void update(uint32_t done, uint32_t total, const String& msg) {
 void finish(bool ok, const String& msg) {
   xSemaphoreTake(jobLock, portMAX_DELAY);
   job.state = ok ? "ok" : "error";
+  job.endedAtMs = millis();
   job.msg = msg;
   if (ok) job.pct = 100;
   job.elapsedMs = millis() - job.startedMs;
@@ -83,6 +86,7 @@ void jobTask(void* arg) {
   }
   activityLed(false);
   ledResult(ok);
+  if (!ok && VTARGET_ENABLED && !vtargetPowered()) err += " (target power reads " + String(vtargetMillivolts() / 1000.0f, 2) + " V: is the target powered?)";
   finish(ok, ok ? "programmed and verified in " + String((millis() - job.startedMs) / 1000.0f, 1) + " s" : err);
   vTaskDelete(nullptr);
 }
@@ -132,6 +136,14 @@ bool lockUartTakeover() {
 }
 bool lockIsp() { return tryLock(ispLocked); }
 void unlockIsp() { unlock(ispLocked); }
+
+JobInfo jobInfo() {
+  xSemaphoreTake(jobLock, portMAX_DELAY);
+  JobInfo j{job.state, job.id, job.name, job.msg, job.pct,
+            job.state == "running" ? millis() - job.startedMs : job.elapsedMs, job.endedAtMs};
+  xSemaphoreGive(jobLock);
+  return j;
+}
 
 bool busy() {
   xSemaphoreTake(jobLock, portMAX_DELAY);

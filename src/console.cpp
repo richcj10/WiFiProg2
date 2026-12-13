@@ -18,6 +18,7 @@
 
 #include "config.h"
 #include "net.h"
+#include "vtarget.h"
 
 namespace {
 // Output to the USB serial port:
@@ -137,6 +138,7 @@ void printStatus() {
   } else if (netPortalActive()) {
     con.printf("Portal     : join \"%s\", then open http://192.168.4.1/\n", SETUP_AP_NAME);
   }
+  if (VTARGET_ENABLED) con.printf("Target VCC : %.2f V (%s)\n", vtargetMillivolts() / 1000.0f, vtargetLabel());
   con.printf("Uptime     : %lu s, free heap %u bytes\n", millis() / 1000, ESP.getFreeHeap());
 }
 

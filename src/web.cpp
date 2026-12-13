@@ -22,6 +22,7 @@
 #include "replay.h"
 #include "store.h"
 #include "term.h"
+#include "vtarget.h"
 
 namespace {
 WebServer* srv = nullptr;
@@ -130,7 +131,8 @@ async function load(){
  let s;try{s=await (await fetch('/api/status')).json();}catch(e){timer=setTimeout(load,3000);return;}
  const j=s.job,busy=j.state=='running';
  $('#st').innerHTML=`<tr><td>Wi-Fi</td><td>${esc(s.ssid)} (${s.rssi} dBm), ${s.ip}</td></tr>
- <tr><td>UART bridge</td><td>${s.uart.busy?'in use by '+s.uart.peer:'idle'}, ${s.uart.baud} baud, ${s.uart.sessions} sessions</td></tr>
+ <tr><td>UART bridge</td><td>${s.uart.busy?'in use by '+s.uart.peer+(s.uart.flash?', writing '+hex(s.uart.flash.offset)+' '+s.uart.flash.pct+'%':''):'idle'}, ${s.uart.baud} baud, ${s.uart.sessions} sessions</td></tr>
+ ${s.vtarget.enabled?'':'<!--'}<tr><td>Target power</td><td class="${s.vtarget.powered?'ok':'bad'}">${(s.vtarget.mv/1000).toFixed(2)} V ${s.vtarget.powered?(s.vtarget.label=='?'?'':'('+s.vtarget.label+')'):'(not powered)'}</td></tr>${s.vtarget.enabled?'':'-->'}
  <tr><td>Terminal</td><td>${s.term.connected?(s.term.owns?'open in '+s.term.peer+' at '+s.term.baud+' baud':'waiting for the UART ('+s.term.peer+')'):'closed'}</td></tr>
  <tr><td>AVR ISP</td><td>${s.isp.busy?'in use by '+s.isp.peer:'idle'}, ${s.isp.sessions} sessions${s.isp.sck?', last SCK '+s.isp.sck+' kHz':''}</td></tr>
  <tr><td>Uptime</td><td>${Math.floor(s.uptime/3600)}h ${Math.floor(s.uptime%3600/60)}m, free heap ${kb(s.heap)}</td></tr>`;
@@ -467,12 +469,25 @@ void handleStatus() {
   doc["ssid"] = WiFi.SSID();
   doc["rssi"] = WiFi.RSSI();
   doc["uptime"] = millis() / 1000;
+  JsonObject vt = doc["vtarget"].to<JsonObject>();
+  vt["enabled"] = VTARGET_ENABLED;
+  vt["mv"] = vtargetMillivolts();
+  vt["label"] = vtargetLabel();
+  vt["powered"] = vtargetPowered();
+  vt["is5v"] = vtargetIs5V();
   doc["heap"] = ESP.getFreeHeap();
   JsonObject u = doc["uart"].to<JsonObject>();
   u["busy"] = uartStats.busy;
   u["peer"] = uartStats.peer.toString();
   u["baud"] = bridge.baud();
   u["sessions"] = uartStats.sessions;
+  EspRecorder::Progress fp = bridge.flashProgress();
+  if (fp.writing) {
+    JsonObject f = u["flash"].to<JsonObject>();
+    f["offset"] = fp.offset;
+    f["pct"] = fp.pct();
+    f["region"] = fp.regions;
+  }
   JsonObject i = doc["isp"].to<JsonObject>();
   i["busy"] = ispStats.busy;
   i["peer"] = ispStats.peer.toString();

@@ -38,6 +38,7 @@ void EspRecorder::begin() {
   failed_ = false;
   active_ = true;
   lastReadReg_ = md5Addr_ = md5Len_ = 0;
+  prog_ = Progress();
 }
 
 void EspRecorder::abort(const char* why) {
@@ -50,7 +51,7 @@ void EspRecorder::abort(const char* why) {
 }
 
 void EspRecorder::host(const uint8_t* d, size_t n) {
-  if (!active_ || failed_) return;
+  if (!active_) return;  // keep parsing after a recording failure: progress still matters
   for (size_t i = 0; i < n; i++) {
     if (hostSlip_.feed(d[i])) onHostFrame(hostSlip_.frame(), hostSlip_.length());
   }
@@ -101,11 +102,19 @@ void EspRecorder::onHostFrame(const uint8_t* f, size_t n) {
   switch (cmd) {
     case FLASH_DEFL_BEGIN:
     case FLASH_BEGIN:
-      if (size >= 16) startSegment(cmd == FLASH_DEFL_BEGIN, u32(d), u32(d + 4), u32(d + 12));
+      if (size >= 16) {
+        prog_.writing = true;
+        prog_.offset = u32(d + 12);
+        prog_.blocks = u32(d + 4);
+        prog_.done = 0;
+        prog_.regions++;
+        if (!failed_) startSegment(cmd == FLASH_DEFL_BEGIN, u32(d), u32(d + 4), u32(d + 12));
+      }
       break;
 
     case FLASH_DEFL_DATA:
     case FLASH_DATA: {
+      if (size >= 16 && prog_.writing && u32(d + 4) + 1 > prog_.done) prog_.done = u32(d + 4) + 1;
       if (!segOpen_ || size < 16) break;
       uint32_t len = u32(d);
       uint32_t seq = u32(d + 4);
@@ -130,6 +139,7 @@ void EspRecorder::onHostFrame(const uint8_t* f, size_t n) {
 
     case FLASH_DEFL_END:
     case FLASH_END:
+      prog_.writing = false;
       closeSegment();
       break;
 
@@ -202,6 +212,8 @@ void EspRecorder::onTargetFrame(const uint8_t* f, size_t n) {
 uint32_t EspRecorder::end() {
   if (!active_) return 0;
   active_ = false;
+  prog_.writing = false;
+  if (prog_.regions) prog_.endedAtMs = millis() | 1;  // never 0: 0 means "no result"
   if (failed_) return 0;
   closeSegment();
   if (meta_.segs.empty()) {
@@ -216,6 +228,7 @@ uint32_t EspRecorder::end() {
   }
   meta_.name = (meta_.chip.length() ? meta_.chip : String("ESP")) + " @ " + where;
   uint32_t id = store::commitTmp("esp", meta_);
+  prog_.savedId = id;
   if (id) {
     consoleNotify("Recorder: saved esptool session as image #%lu (%s).", (unsigned long)id, meta_.name.c_str());
   }

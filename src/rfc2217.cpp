@@ -41,18 +41,76 @@ void Rfc2217Server::begin() {
   releaseTarget();
 }
 
+// esptool's reset into the bootloader is
+//   DTR=0 RTS=1 (EN low) -> DTR=1 (DTR=1 RTS=1: both released!) -> RTS=0 (IO0 low)
+// On a dev board the capacitor on EN keeps the chip in reset through that
+// both-released moment, which lasts microseconds over USB. Over Wi-Fi setDTR
+// and setRTS arrive as separate packets milliseconds apart, so applying them
+// directly let EN rise with IO0 still high: the target booted its app and
+// esptool reported "Wrong boot mode". These two delays emulate the capacitor.
+namespace {
+constexpr uint32_t EN_RELEASE_DELAY_MS = 50;  // EN rises this long after it is released
+constexpr uint32_t IO0_HOLD_MS = 20;          // IO0 stays low this long after EN rises
+}  // namespace
+
+void Rfc2217Server::setEnLow(bool low) {
+  enLow_ = low;
+  digitalWrite(pins::TGT_RST, low ? LOW : HIGH);
+}
+
+void Rfc2217Server::setIo0Low(bool low) {
+  io0Low_ = low;
+  digitalWrite(pins::TGT_BOOT, low ? LOW : HIGH);
+}
+
 void Rfc2217Server::releaseTarget() {
   dtr_ = rts_ = false;
-  applyControlLines();
+  enReleasePending_ = false;
+  io0Hold_ = false;
+  setIo0Low(false);
+  setEnLow(false);
 }
 
 // Same truth table as esp-usb-bridge / ESP dev-board auto-reset circuits:
 //   DTR=0 RTS=1 -> EN low (reset)    DTR=1 RTS=0 -> IO0 low (boot select)
+// Asserting a line is immediate; releasing EN is delayed (see above).
 void Rfc2217Server::applyControlLines() {
-  bool rstLow = !dtr_ && rts_;
-  bool bootLow = dtr_ && !rts_;
-  digitalWrite(pins::TGT_RST, rstLow ? LOW : HIGH);
-  digitalWrite(pins::TGT_BOOT, bootLow ? LOW : HIGH);
+  const bool wantEnLow = !dtr_ && rts_;
+  const bool wantIo0Low = dtr_ && !rts_;
+
+  if (wantIo0Low) {
+    setIo0Low(true);
+  } else if (!io0Hold_ && !(io0Low_ && enReleasePending_)) {
+    // During a hold, or while EN is still waiting to rise, keep IO0 low:
+    // esptool's final DTR=0 can arrive before the delayed EN release, and
+    // releasing IO0 then would boot the app. serviceControlLines() releases it.
+    setIo0Low(false);
+  }
+
+  if (wantEnLow) {
+    enReleasePending_ = false;
+    setEnLow(true);
+  } else if (enLow_ && !enReleasePending_) {
+    enReleasePending_ = true;
+    enReleaseAt_ = millis() + EN_RELEASE_DELAY_MS;
+  }
+}
+
+// Called from the serve loop: performs the delayed EN release and IO0 hold.
+void Rfc2217Server::serviceControlLines() {
+  const uint32_t now = millis();
+  if (enReleasePending_ && int32_t(now - enReleaseAt_) >= 0) {
+    enReleasePending_ = false;
+    setEnLow(false);
+    if (io0Low_) {  // chip is sampling IO0 now: keep it low a little longer
+      io0Hold_ = true;
+      io0HoldUntil_ = now + IO0_HOLD_MS;
+    }
+  }
+  if (io0Hold_ && int32_t(now - io0HoldUntil_) >= 0) {
+    io0Hold_ = false;
+    setIo0Low(dtr_ && !rts_);
+  }
 }
 
 void Rfc2217Server::serve(WiFiClient& client) {
@@ -102,6 +160,7 @@ void Rfc2217Server::serve(WiFiClient& client) {
       activityLed(false);
     }
 
+    serviceControlLines();
     if (idle) delay(1);
   }
   releaseTarget();

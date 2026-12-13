@@ -11,6 +11,17 @@ bool start(uint32_t imageId, String& err);
 bool busy();
 String statusJson();  // {"state":"idle|running|ok|error", ...}
 
+struct JobInfo {
+  String state;  // idle, running, ok, error
+  uint32_t id;
+  String name;
+  String msg;
+  uint8_t pct;
+  uint32_t elapsedMs;
+  uint32_t endedAtMs;  // millis() when it finished, 0 while running/idle
+};
+JobInfo jobInfo();
+
 bool lockUart();
 void unlockUart();
 // ESP uploads always win the UART: if the web terminal holds it, ask it to let go and
