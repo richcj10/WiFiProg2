@@ -48,9 +48,12 @@ void Rfc2217Server::begin() {
 // and setRTS arrive as separate packets milliseconds apart, so applying them
 // directly let EN rise with IO0 still high: the target booted its app and
 // esptool reported "Wrong boot mode". These two delays emulate the capacitor.
+// pyserial's rfc2217 client with ?ign_set_control sleeps 100 ms after every
+// DTR/RTS change, so the both-released moment lasts 100+ ms: the EN delay must
+// be longer than that. Boards with a slow EN RC need IO0 held well past EN.
 namespace {
-constexpr uint32_t EN_RELEASE_DELAY_MS = 50;  // EN rises this long after it is released
-constexpr uint32_t IO0_HOLD_MS = 20;          // IO0 stays low this long after EN rises
+constexpr uint32_t EN_RELEASE_DELAY_MS = 180;  // EN rises this long after it is released
+constexpr uint32_t IO0_HOLD_MS = 100;          // IO0 stays low this long after EN rises
 }  // namespace
 
 void Rfc2217Server::setEnLow(bool low) {
@@ -256,7 +259,9 @@ void Rfc2217Server::onSubnegotiation() {
     case SET_BAUDRATE: {
       if (len < 4) return;
       uint32_t v = (uint32_t(d[0]) << 24) | (uint32_t(d[1]) << 16) | (uint32_t(d[2]) << 8) | d[3];
-      if (v) {
+      // pyserial re-sends the baud on every timeout change (esptool does that
+      // around each command): only touch the UART when it really changes.
+      if (v && v != baud_) {
         baud_ = v;
         Serial1.updateBaudRate(baud_);
         Serial.printf("[uart] baud %lu\n", (unsigned long)baud_);
