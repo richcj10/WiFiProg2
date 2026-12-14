@@ -4,7 +4,7 @@
 # Copy this file into your project and add to its platformio.ini env:
 #
 #   upload_port = rfc2217://espprog2.local:4000?ign_set_control
-#   upload_speed = 921600
+#   upload_speed = 2000000        ; 921600 on long or noisy target wires
 #   board_upload.before_reset = no-reset
 #   extra_scripts = espprog2_upload.py
 #   ; optional: custom_espprog2_host = 192.168.5.106   (default espprog2.local)

@@ -1,6 +1,8 @@
 #pragma once
 #include <Arduino.h>
 #include <FS.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/ringbuf.h>
 
 #include "esp_proto.h"
 #include "store.h"
@@ -10,6 +12,9 @@
 //  - the MD5 the target reports for each region becomes the replay check
 //  - chip type comes from esptool's own detection (GET_SECURITY_INFO / magic register)
 // Recording never interferes with the bridge: on any storage problem it just stops recording.
+// host()/target() only copy the bytes into a RAM ring buffer; a background task parses them
+// and writes the files. Flash erases for the store then no longer hold up the target's
+// replies to esptool (they used to cost ~300 ms per 16 KB block).
 class EspRecorder {
  public:
   // Live esptool write progress, tracked even when recording has stopped.
@@ -31,6 +36,12 @@ class EspRecorder {
   uint32_t end();                           // commit; returns the new image id or 0
 
  private:
+  static void taskMain(void* self);
+  void push(uint8_t dir, const uint8_t* d, size_t n);
+  void drain();  // wait until the task has processed everything pushed
+  void hostNow(const uint8_t* d, size_t n);
+  void targetNow(const uint8_t* d, size_t n);
+
   void onHostFrame(const uint8_t* f, size_t n);
   void onTargetFrame(const uint8_t* f, size_t n);
   void startSegment(bool compressed, uint32_t size, uint32_t blocks, uint32_t offset);
@@ -50,4 +61,8 @@ class EspRecorder {
   uint32_t lastReadReg_ = 0;
   uint32_t md5Addr_ = 0, md5Len_ = 0;
   Progress prog_;
+
+  RingbufHandle_t rb_ = nullptr;
+  volatile uint32_t pushed_ = 0, processed_ = 0;
+  volatile bool overflow_ = false;  // the task fell too far behind: stop recording
 };

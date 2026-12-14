@@ -26,7 +26,52 @@ bool isHexText(const uint8_t* p, size_t n) {
 }
 }  // namespace
 
+namespace {
+constexpr size_t RING_BYTES = 48 * 1024;            // ~3 esptool blocks
+constexpr TickType_t PUSH_WAIT = pdMS_TO_TICKS(2000);  // then give up recording, never the upload
+}  // namespace
+
+void EspRecorder::taskMain(void* arg) {
+  auto* self = static_cast<EspRecorder*>(arg);
+  for (;;) {
+    size_t len = 0;
+    auto* item = static_cast<uint8_t*>(xRingbufferReceive(self->rb_, &len, portMAX_DELAY));
+    if (!item) continue;
+    if (len > 1) {
+      if (item[0] == 'h') self->hostNow(item + 1, len - 1);
+      else self->targetNow(item + 1, len - 1);
+    }
+    vRingbufferReturnItem(self->rb_, item);
+    self->processed_ = self->processed_ + 1;
+  }
+}
+
+void EspRecorder::push(uint8_t dir, const uint8_t* d, size_t n) {
+  if (!rb_ || overflow_ || !n) return;
+  void* p = nullptr;
+  if (xRingbufferSendAcquire(rb_, &p, n + 1, PUSH_WAIT) != pdTRUE || !p) {
+    overflow_ = true;  // the task reports it (and stops recording) when it catches up
+    return;
+  }
+  static_cast<uint8_t*>(p)[0] = dir;
+  memcpy(static_cast<uint8_t*>(p) + 1, d, n);
+  xRingbufferSendComplete(rb_, p);
+  pushed_ = pushed_ + 1;
+}
+
+void EspRecorder::drain() {
+  uint32_t start = millis();
+  while (processed_ != pushed_ && millis() - start < 15000) delay(2);
+}
+
 void EspRecorder::begin() {
+  if (!rb_) {
+    rb_ = xRingbufferCreate(RING_BYTES, RINGBUF_TYPE_NOSPLIT);
+    if (rb_) xTaskCreatePinnedToCore(taskMain, "recorder", 6144, this, 2, nullptr, 0);
+  }
+  drain();
+  pushed_ = processed_ = 0;
+  overflow_ = false;
   store::clearTmp("esp");
   LittleFS.mkdir(store::tmpDir("esp"));
   hostSlip_.reset();
@@ -51,13 +96,26 @@ void EspRecorder::abort(const char* why) {
 }
 
 void EspRecorder::host(const uint8_t* d, size_t n) {
+  if (!active_) return;
+  if (rb_) push('h', d, n);
+  else hostNow(d, n);  // no RAM for the buffer: record inline (slower)
+}
+
+void EspRecorder::target(const uint8_t* d, size_t n) {
+  if (!active_ || failed_) return;
+  if (rb_) push('t', d, n);
+  else targetNow(d, n);
+}
+
+void EspRecorder::hostNow(const uint8_t* d, size_t n) {
   if (!active_) return;  // keep parsing after a recording failure: progress still matters
+  if (overflow_) abort("store too slow, buffer full");
   for (size_t i = 0; i < n; i++) {
     if (hostSlip_.feed(d[i])) onHostFrame(hostSlip_.frame(), hostSlip_.length());
   }
 }
 
-void EspRecorder::target(const uint8_t* d, size_t n) {
+void EspRecorder::targetNow(const uint8_t* d, size_t n) {
   if (!active_ || failed_) return;
   for (size_t i = 0; i < n; i++) {
     if (targetSlip_.feed(d[i])) onTargetFrame(targetSlip_.frame(), targetSlip_.length());
@@ -211,6 +269,8 @@ void EspRecorder::onTargetFrame(const uint8_t* f, size_t n) {
 
 uint32_t EspRecorder::end() {
   if (!active_) return 0;
+  drain();  // let the task finish what is buffered before committing
+  if (overflow_) abort("store too slow, buffer full");
   active_ = false;
   prog_.writing = false;
   if (prog_.regions) prog_.endedAtMs = millis() | 1;  // never 0: 0 means "no result"

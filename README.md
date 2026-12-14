@@ -35,7 +35,7 @@ Pin map, ports and LED brightness are in `src/config.h`.
 
    ```ini
    upload_port = rfc2217://espprog2.local:4000?ign_set_control
-   upload_speed = 921600
+   upload_speed = 2000000    ; UART between programmer and target; use 921600 on long or noisy wires
    board_upload.before_reset = no-reset
    extra_scripts = espprog2_upload.py
    ; optional, if espprog2.local does not resolve on your network:
@@ -59,8 +59,16 @@ Pin map, ports and LED brightness are in `src/config.h`.
    re-sends settings that changed and checks every 5 ms. esptool and pyserial on disk are not modified; the
    wrapper is written to the build folder (`.pio/build/<env>/espprog2_esptool.py`) on each run.
 
-Measured on an ESP32 over home Wi-Fi: connect through "Configuring flash size" goes from about 25 s to under
-3 s. Flash writing runs at about 400 kbit/s either way.
+Measured on an ESP32 (1.3 MB app, 850 KB compressed) over home Wi-Fi:
+
+| | connect to "Configuring flash size" | writing the app |
+|---|---|---|
+| plain esptool, 921600 | ~25 s | 25.8 s |
+| this script, 921600 | ~3 s | 19.2 s |
+| this script, 2000000 | ~3 s | 15.0 s |
+
+The write speedup at the same baud comes from the programmer firmware: it saves each upload to its image store
+in a background task, so flash erases on the programmer no longer delay the target's replies to esptool.
 
 It works with the stock `espressif32` platform (esptool 4) and with pioarduino (esptool 5). Don't run pioarduino
 builds from Git Bash/MSYS: its tool installer refuses to run there. Use PowerShell, cmd or the VS Code buttons.
