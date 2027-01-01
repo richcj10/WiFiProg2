@@ -1,8 +1,10 @@
 // Wi-Fi state machine. No reboots: connect, forget and the setup portal all happen live.
 //
 //   no saved network        -> setup portal (stays up until configured)
-//   saved network           -> connect; after 20 s without success, open the portal for 3 min,
-//                              then try the saved network again (router reboots, power cuts)
+//   saved network           -> connect; after 20 s without success:
+//                                FALLBACK_AP_ENABLED: run our own AP with all services, retry the
+//                                saved network every minute while no one is joined to the AP
+//                                otherwise: open the portal for 3 min, then try again
 //   connected, link lost    -> auto-reconnect; same fallback as above
 #include "net.h"
 
@@ -17,12 +19,14 @@ namespace {
 constexpr uint32_t CONNECT_TIMEOUT_MS = 20000;
 constexpr uint16_t PORTAL_RETRY_S = 180;  // portal lifetime when a saved network exists
 
-enum class State { Connecting, Connected, Portal };
-enum class Req : uint8_t { None, Connect, Forget };
+enum class State { Connecting, Connected, Portal, FallbackAp };
+enum class Req : uint8_t { None, Connect, Forget, Ap };
 
 WiFiManager wm;
 State state = State::Connecting;
 uint32_t stateSince = 0;
+uint32_t lastRetry = 0;  // fallback AP: last attempt at the saved network
+bool retrying = false;   // fallback AP: a retry is under way (only then does "connected" count)
 
 portMUX_TYPE reqLock = portMUX_INITIALIZER_UNLOCKED;
 Req req = Req::None;
@@ -47,9 +51,27 @@ void startPortal() {
   }
 }
 
+void startFallbackAp() {
+  WiFi.setAutoReconnect(false);  // reconnect attempts hop channels and would drop AP clients
+  WiFi.disconnect(false, false);
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAP(FALLBACK_AP_SSID, FALLBACK_AP_PASS[0] ? FALLBACK_AP_PASS : nullptr);
+  lastRetry = millis();
+  retrying = false;
+  enter(State::FallbackAp);
+  consoleNotify("Wi-Fi: can't reach \"%s\". Own network \"%s\" is up: programmer at %s "
+                "(rfc2217://%s:%u, net:%s:%u). Retrying the saved network every %lu s while no one is joined.",
+                netSavedSsid().c_str(), FALLBACK_AP_SSID, WiFi.softAPIP().toString().c_str(),
+                WiFi.softAPIP().toString().c_str(), PORT_RFC2217, WiFi.softAPIP().toString().c_str(), PORT_ISP,
+                (unsigned long)(FALLBACK_RETRY_MS / 1000));
+}
+
+// Close the setup portal and/or the fallback AP and go back to plain station mode.
 void stopPortal() {
   if (wm.getConfigPortalActive()) wm.stopConfigPortal();
+  if (state == State::FallbackAp) WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
 }
 
 void connectSaved() {
@@ -84,6 +106,9 @@ void handleRequest() {
     esp_wifi_set_config(WIFI_IF_STA, &empty);
     consoleNotify("Wi-Fi: saved network erased.");
     startPortal();
+  } else if (r == Req::Ap) {
+    stopPortal();
+    startFallbackAp();
   }
 }
 }  // namespace
@@ -117,7 +142,8 @@ void netLoop() {
       } else if (millis() - stateSince > CONNECT_TIMEOUT_MS) {
         consoleNotify("Wi-Fi: could not connect to \"%s\" (wrong password or out of range?)",
                       netSavedSsid().c_str());
-        startPortal();
+        if (FALLBACK_AP_ENABLED) startFallbackAp();
+        else startPortal();
       }
       break;
 
@@ -140,6 +166,20 @@ void netLoop() {
         else startPortal();
       }
       break;
+
+    case State::FallbackAp:
+      if (up && retrying) {
+        // Saved network is back. Keep the AP while someone is still using it.
+        if (WiFi.softAPgetStationNum() == 0) {
+          stopPortal();
+          enter(State::Connecting);  // reports "connected" on the next pass
+        }
+      } else if (millis() - lastRetry > FALLBACK_RETRY_MS && WiFi.softAPgetStationNum() == 0) {
+        lastRetry = millis();
+        retrying = true;
+        WiFi.begin();  // one attempt with the stored credentials
+      }
+      break;
   }
 }
 
@@ -151,6 +191,12 @@ void netRequestConnect(const String& ssid, const String& pass) {
   portEXIT_CRITICAL(&reqLock);
 }
 
+void netRequestFallbackAp() {
+  portENTER_CRITICAL(&reqLock);
+  req = Req::Ap;
+  portEXIT_CRITICAL(&reqLock);
+}
+
 void netRequestForget() {
   portENTER_CRITICAL(&reqLock);
   req = Req::Forget;
@@ -158,6 +204,10 @@ void netRequestForget() {
 }
 
 bool netPortalActive() { return state == State::Portal; }
+
+bool netFallbackApActive() { return state == State::FallbackAp; }
+
+IPAddress netApIp() { return WiFi.softAPIP(); }
 
 bool netHasSavedNetwork() { return netSavedSsid().length() > 0; }
 

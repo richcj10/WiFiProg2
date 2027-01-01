@@ -62,11 +62,26 @@ constexpr int BTN_BOOT = 0;
 
 constexpr const char* HOSTNAME = "espprog2";
 constexpr const char* SETUP_AP_NAME = "ESP-Prog-2-Setup";
+
+// Fallback access point: when the saved network can't be reached, run our own Wi-Fi network with
+// every service (web page, RFC2217, AVR ISP) at 192.168.4.1. While no one is joined to it, the
+// saved network is retried every FALLBACK_RETRY_MS and the AP closes once that connects.
+// false = the old behaviour (setup portal for 3 min, then retry).
+constexpr bool FALLBACK_AP_ENABLED = true;
+constexpr const char* FALLBACK_AP_SSID = "ESP-Prog-2";
+constexpr const char* FALLBACK_AP_PASS = "espprog2";  // WPA2, 8-63 chars; "" = open network
+constexpr uint32_t FALLBACK_RETRY_MS = 60000;
+
+// OLED screen saver: after DISPLAY_SLEEP_MS with nothing happening, chips fall down the screen
+// and pile up (0 = never). After DISPLAY_OFF_MS more of that the panel switches off (0 = never).
+constexpr uint32_t DISPLAY_SLEEP_MS = 5UL * 60 * 1000;
+constexpr uint32_t DISPLAY_OFF_MS = 60UL * 60 * 1000;
 constexpr uint16_t PORT_RFC2217 = 4000;
 constexpr uint16_t PORT_ISP = 328;
 constexpr uint16_t PORT_TERM = 81;
 
 constexpr uint8_t OLED_ADDR = 0x3C;  // 7-bit; some modules use 0x3D
+constexpr uint32_t OLED_I2C_HZ = 400000;  // drop to 100000 for long wires / weak pull-ups
 constexpr bool OLED_FLIP = false;    // true = rotate 180 degrees  // web terminal (WebSocket)
 
 #include "leds.h"

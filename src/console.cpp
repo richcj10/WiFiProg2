@@ -18,6 +18,7 @@
 
 #include "config.h"
 #include "net.h"
+#include "display.h"
 #include "isp_debug.h"
 #include "vtarget.h"
 
@@ -107,6 +108,8 @@ void prompt(const char* p, Mode m, bool mask = false) {
 String wifiSummary() {
   if (WiFi.isConnected()) return WiFi.SSID() + "  " + WiFi.localIP().toString();
   if (netPortalActive()) return String("not connected (setup portal \"") + SETUP_AP_NAME + "\" open)";
+  if (netFallbackApActive())
+    return String("own network \"") + FALLBACK_AP_SSID + "\" " + netApIp().toString() + " (saved network unreachable)";
   if (netHasSavedNetwork()) return "connecting to \"" + netSavedSsid() + "\"...";
   return "not connected";
 }
@@ -136,6 +139,13 @@ void printStatus() {
     con.printf("Web page   : http://%s.local/  or  http://%s/\n", HOSTNAME, WiFi.localIP().toString().c_str());
     con.printf("ESP32 UART : rfc2217://%s.local:%u\n", HOSTNAME, PORT_RFC2217);
     con.printf("AVR ISP    : net:%s.local:%u\n", HOSTNAME, PORT_ISP);
+  } else if (netFallbackApActive()) {
+    String ip = netApIp().toString();
+    con.printf("Own AP     : join \"%s\" (password \"%s\"), %d joined\n", FALLBACK_AP_SSID, FALLBACK_AP_PASS,
+               WiFi.softAPgetStationNum());
+    con.printf("Web page   : http://%s/\n", ip.c_str());
+    con.printf("ESP32 UART : rfc2217://%s:%u\n", ip.c_str(), PORT_RFC2217);
+    con.printf("AVR ISP    : net:%s:%u\n", ip.c_str(), PORT_ISP);
   } else if (netPortalActive()) {
     con.printf("Portal     : join \"%s\", then open http://192.168.4.1/\n", SETUP_AP_NAME);
   }
@@ -259,6 +269,8 @@ void help() {
   con.println("  wifi <ssid> [password]   connect and save (\"quote\" values with spaces)");
   con.println("  status                   show Wi-Fi state and service addresses");
   con.println("  forget                   erase the saved network and open the setup portal");
+  con.println("  screen off | screen on   start the screen saver now / wake the display");
+  con.println("  ap                       switch to our own network now (back to the saved one when it's free)");
   con.println("  reboot                   restart the ESP-Prog-2");
   con.println("  led blue|green|12|all|off  force LEDs on (several names ok) to test them");
   con.println("  led auto                 return the LEDs to normal status display");
@@ -282,6 +294,14 @@ void runCommand(const String& cmdLine) {
   if (cmd == "wifi" && n >= 2) connectTo(a[1], n >= 3 ? a[2] : String());
   else if (cmd == "wifi" || cmd == "status") printStatus();
   else if (cmd == "forget") netRequestForget();
+  else if (cmd == "ap") netRequestFallbackAp();
+  else if (cmd == "screen" && n >= 2 && a[1].equalsIgnoreCase("off")) {
+    displaySleep();
+    con.println("Display: screen saver on (activity, BOOT button or \"screen on\" wakes it)");
+  } else if (cmd == "screen" && n >= 2 && a[1].equalsIgnoreCase("on")) {
+    displayWake();
+    con.println("Display: on");
+  }
   else if (cmd == "reboot") reboot();
   else if (cmd == "led" && n >= 2) {
     // led <names...> : blue(=11) green 12 both(blue+green) all off auto

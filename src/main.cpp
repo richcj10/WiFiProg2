@@ -83,7 +83,10 @@ void checkWipeButton() {
   static uint32_t pressedAt = 0;
   static bool fired = false;
   if (digitalRead(pins::BTN_BOOT) == LOW) {
-    if (!pressedAt) pressedAt = millis();
+    if (!pressedAt) {
+      pressedAt = millis();
+      displayWake();  // a short press wakes the screen
+    }
     if (!fired && millis() - pressedAt > 5000) {
       fired = true;
       netRequestForget();
@@ -99,7 +102,7 @@ void checkWipeButton() {
 void updateServices() {
   static bool webUp = false;
   static bool mdnsUp = false;
-  bool online = WiFi.isConnected() && !netPortalActive();
+  bool online = (WiFi.isConnected() || netFallbackApActive()) && !netPortalActive();
   if (online && !mdnsUp) {
     MDNS.begin(HOSTNAME);
     MDNS.addService("http", "tcp", 80);

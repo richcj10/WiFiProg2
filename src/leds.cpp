@@ -34,6 +34,10 @@ bool blueState(uint32_t now) {
     if (progOn || now - progLastMs < PROG_STRETCH_MS) return now % 100 < 50;  // programming: 10 Hz
     return true;                                                               // connected: solid
   }
+  if (netFallbackApActive()) {  // own AP: on, with a short gap every second
+    if (progOn || now - progLastMs < PROG_STRETCH_MS) return now % 100 < 50;
+    return now % 1000 < 850;
+  }
   if (netPortalActive()) {  // double blink every 1.5 s
     uint32_t t = now % 1500;
     return t < 120 || (t >= 250 && t < 370);

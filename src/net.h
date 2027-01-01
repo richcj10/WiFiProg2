@@ -8,7 +8,10 @@ void netLoop();
 
 void netRequestConnect(const String& ssid, const String& pass);  // save + connect now
 void netRequestForget();                                          // erase + start setup portal
+void netRequestFallbackAp();  // switch to our own AP now (as if the saved network were unreachable)
 
 bool netPortalActive();
+bool netFallbackApActive();  // our own network FALLBACK_AP_SSID is up (saved network unreachable)
+IPAddress netApIp();
 bool netHasSavedNetwork();
 String netSavedSsid();

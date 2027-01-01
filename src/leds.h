@@ -3,7 +3,7 @@
 
 // Blue LED (GPIO11): Wi-Fi + programming. solid = connected, 10 Hz blink = programming a target
 //                   (esptool flash write, avrdude ISP, replay), 1 Hz blink = connecting,
-//                   double blink = setup portal
+//                   double blink = setup portal, on with a short gap each second = own AP
 // Green LED: target. on/flicker = programming or serial traffic, 0.3 s flash = target reset,
 //                    2 s solid = replay OK, 3 s fast blink = replay failed
 // Pins and polarity are in config.h (pins::LED_BLUE / pins::LED_GREEN, LED_*_ACTIVE_HIGH).
