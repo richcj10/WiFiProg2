@@ -30,15 +30,24 @@ void AvrIsp::begin() {
   pinMode(pins::ISP_SCK, INPUT);
   pinMode(pins::ISP_MOSI, INPUT);
   pinMode(pins::ISP_MISO, INPUT);
-  pinMode(pins::ISP_RESET, INPUT);
+  releaseReset();
+}
+
+void AvrIsp::releaseReset() {
+  if (ISP_RESET_VIA_FET) {
+    digitalWrite(pins::ISP_RESET, LOW);  // FET off; the gate must not float
+    pinMode(pins::ISP_RESET, OUTPUT);
+  } else {
+    pinMode(pins::ISP_RESET, INPUT);  // the target's own pull-up brings RESET back high
+  }
 }
 
 void AvrIsp::resetTarget() {
   ledFlash(300);
-  digitalWrite(pins::ISP_RESET, LOW);
+  digitalWrite(pins::ISP_RESET, ISP_RESET_VIA_FET ? HIGH : LOW);
   pinMode(pins::ISP_RESET, OUTPUT);
   delay(100);
-  pinMode(pins::ISP_RESET, INPUT);  // the target's own pull-up brings RESET back high
+  releaseReset();
 }
 
 void AvrIsp::serve(WiFiClient& client) {
@@ -198,7 +207,7 @@ void AvrIsp::setParameters() {
   param_.flashsize = (static_cast<uint32_t>(buff_[16]) << 24) | (static_cast<uint32_t>(buff_[17]) << 16) |
                      (buff_[18] << 8) | buff_[19];
   // AT89S devices use an active-high reset.
-  param_.rstActiveHigh = param_.devicecode >= 0x80;
+  param_.rstActiveHigh = param_.devicecode >= 0xE0;  // AT89S parts only (ArduinoISP rule); m2560 is 0xB2, m328p 0x86
   recMeta_.pagesize = param_.pagesize;
 }
 
@@ -252,6 +261,7 @@ void AvrIsp::programPage() {
 uint8_t AvrIsp::writeFlashPages(uint16_t length) {
   recChunk(here_ * 2, buff_, length);
   activityLed(true);
+  programmingLed(true);
   uint16_t x = 0;
   uint32_t page = currentPage();
   while (x < length) {
@@ -267,6 +277,7 @@ uint8_t AvrIsp::writeFlashPages(uint16_t length) {
   spi(0x4C, (page >> 8) & 0xFF, page & 0xFF, 0);
   delay(PAGE_WRITE_MS);
   activityLed(false);
+  programmingLed(false);
   return STK_OK;
 }
 
@@ -274,6 +285,7 @@ uint8_t AvrIsp::writeEeprom(uint16_t length) {
   fill(length);
   if (length > param_.eepromsize) return STK_FAILED;
   activityLed(true);
+  programmingLed(true);
   uint32_t start = here_ * 2;  // EEPROM addresses are bytes
   for (uint16_t x = 0; x < length; x++) {
     uint32_t addr = start + x;
@@ -281,6 +293,7 @@ uint8_t AvrIsp::writeEeprom(uint16_t length) {
     delay(EEPROM_WRITE_MS);
   }
   activityLed(false);
+  programmingLed(false);
   return STK_OK;
 }
 
@@ -294,6 +307,7 @@ void AvrIsp::readPage() {
   }
   put(STK_INSYNC);
   activityLed(true);
+  programmingLed(true);
   if (memtype == 'F') {
     for (uint16_t x = 0; x < length; x += 2) {
       put(spi(0x20, (here_ >> 8) & 0xFF, here_ & 0xFF, 0));
@@ -308,6 +322,7 @@ void AvrIsp::readPage() {
     }
   }
   activityLed(false);
+  programmingLed(false);
   put(STK_OK);
 }
 
@@ -353,7 +368,10 @@ uint8_t AvrIsp::spi(uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
 }
 
 void AvrIsp::setReset(bool active) {
-  digitalWrite(pins::ISP_RESET, (active ^ param_.rstActiveHigh) ? LOW : HIGH);
+  // Level at the target's RESET pin: low for an active AVR reset (high for active-high parts).
+  bool targetLow = active ^ param_.rstActiveHigh;
+  // The FET inverts: TMS high pulls the target's RESET low.
+  digitalWrite(pins::ISP_RESET, (targetLow ^ ISP_RESET_VIA_FET) ? LOW : HIGH);
 }
 
 bool AvrIsp::tryPmode(uint32_t hz) {
@@ -369,14 +387,17 @@ bool AvrIsp::tryPmode(uint32_t hz) {
     delayMicroseconds(100);
     setReset(true);
     delay(50);
-    ispSpi.transfer(0xAC);
-    ispSpi.transfer(0x53);
+    uint8_t r0 = ispSpi.transfer(0xAC);
+    uint8_t r1 = ispSpi.transfer(0x53);
     uint8_t echo = ispSpi.transfer(0x00);
-    ispSpi.transfer(0x00);
+    uint8_t r3 = ispSpi.transfer(0x00);
     if (echo == 0x53) {
       sckHz_ = hz;
       return true;
     }
+    // MISO bytes of the failed Programming Enable. A working target answers xx AC 53 xx;
+    // all FF = MISO floating/high, all 00 = MISO stuck low or target not in reset.
+    Serial.printf("[isp] %lu Hz try %d: MISO %02x %02x %02x %02x\n", (unsigned long)hz, attempt + 1, r0, r1, echo, r3);
   }
   ispSpi.endTransaction();
   ispSpi.end();
@@ -385,6 +406,7 @@ bool AvrIsp::tryPmode(uint32_t hz) {
 
 bool AvrIsp::startPmode() {
   activityLed(true);
+  programmingLed(true);
   bool ok = false;
   if (userSckHz_) {
     ok = tryPmode(userSckHz_);
@@ -394,13 +416,12 @@ bool AvrIsp::startPmode() {
     }
   }
   activityLed(false);
+  programmingLed(false);
   if (ok) {
     pmode_ = true;
     Serial.printf("[isp] programming mode at SCK %lu Hz\n", (unsigned long)sckHz_);
   } else {
     Serial.println("[isp] target did not answer Programming Enable");
-    setReset(false);
-    pinMode(pins::ISP_RESET, INPUT);
     begin();
   }
   return ok;
@@ -411,8 +432,7 @@ void AvrIsp::endPmode() {
     ispSpi.endTransaction();
     ispSpi.end();
   }
-  setReset(false);
-  begin();  // release every line (high-Z) so the target runs normally
+  begin();  // release every line so the target runs normally
   pmode_ = false;
 }
 

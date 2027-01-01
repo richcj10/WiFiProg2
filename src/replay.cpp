@@ -73,6 +73,7 @@ void jobTask(void* arg) {
   String err;
   bool ok = false;
   activityLed(true);
+  programmingLed(true);
   if (!store::load(id, m)) {
     err = "image not found";
   } else if (m.type == "esp") {
@@ -85,6 +86,7 @@ void jobTask(void* arg) {
     replay::unlockIsp();
   }
   activityLed(false);
+  programmingLed(false);
   ledResult(ok);
   if (!ok && VTARGET_ENABLED && !vtargetPowered()) err += " (target power reads " + String(vtargetMillivolts() / 1000.0f, 2) + " V: is the target powered?)";
   finish(ok, ok ? "programmed and verified in " + String((millis() - job.startedMs) / 1000.0f, 1) + " s" : err);

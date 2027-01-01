@@ -130,6 +130,7 @@ void Rfc2217Server::serve(WiFiClient& client) {
 
   uint8_t buf[1024];
   uint8_t esc[2 * sizeof(buf)];
+  bool progLed = false;
   while (client.connected()) {
     bool idle = true;
 
@@ -163,9 +164,14 @@ void Rfc2217Server::serve(WiFiClient& client) {
       activityLed(false);
     }
 
+    // Blue LED fast blink while esptool is writing flash (not for plain serial traffic).
+    bool writing = recorder_.progress().writing;
+    if (writing != progLed) programmingLed(progLed = writing);
+
     serviceControlLines();
     if (idle) delay(1);
   }
+  if (progLed) programmingLed(false);
   releaseTarget();
   c_ = nullptr;
   recorder_.end();

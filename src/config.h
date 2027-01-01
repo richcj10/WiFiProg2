@@ -11,7 +11,7 @@ constexpr int TGT_BOOT = 33;  // -> target IO0
 
 // JTAG header, reused as AVR ISP (ICSP). Signal levels are 3.3 V.
 constexpr int ISP_SCK = 5;    // JTAG TCK  -> AVR SCK
-constexpr int ISP_RESET = 4;  // JTAG TMS  -> AVR RESET
+constexpr int ISP_RESET = 4;  // JTAG TMS  -> AVR RESET (through a FET, see ISP_RESET_VIA_FET)
 constexpr int ISP_MOSI = 7;   // JTAG TDI  -> AVR MOSI
 constexpr int ISP_MISO = 6;   // JTAG TDO  <- AVR MISO
 
@@ -22,31 +22,37 @@ constexpr int OLED_SDA = 2;
 // Target power sense (ADC1_CH9; ADC1 keeps working while Wi-Fi is on).
 // Divider: target VCC -- R_TOP -- GPIO10 -- R_BOTTOM -- GND. Keep GPIO10 below ~3.1 V.
 constexpr int VTARGET = 10;
-// Outputs driven from the VTARGET reading (see VTARGET_* thresholds below).
-constexpr int VTARGET_OK_OUT = 11;  // target power detected
-constexpr int VTARGET_5V_OUT = 12;  // target above 3.3 V (5 V target)
+// Target-power LED, driven from the VTARGET reading: off = unpowered, 1 Hz blink = 3.3 V,
+// 4 Hz blink = 5 V, solid = powered at another level (e.g. 1.8 V).
+constexpr int VTARGET_LED = 12;
 
-// LEDs, active low. Colour per pin is not confirmed: at boot the blue LED lights first, then
-// the green one. If the order is wrong, swap these two numbers.
-constexpr int LED_BLUE = 34;   // Wi-Fi status
-constexpr int LED_GREEN = 48;  // target activity / programming result
+// LEDs. At boot the blue LED lights first, then the green one.
+constexpr int LED_BLUE = 11;   // Wi-Fi status + programming (blue, confirmed; GPIO34 no longer used)
+constexpr int LED_GREEN = 48;  // target activity / programming result (colour not confirmed)
 }  // namespace pins
 
+// AVR RESET wiring. true: TMS drives an N-FET gate that pulls the AVR's RESET low, so TMS HIGH
+// holds the target in reset and TMS is driven LOW (not floated) when idle. false: TMS goes
+// straight to RESET (through a buffer): LOW = reset, released to high-Z when idle.
+constexpr bool ISP_RESET_VIA_FET = true;
+
 // Target power divider, ohms. 10k/10k halves the voltage: reads up to ~6 V.
-// Set true once the VTARGET divider (GPIO10) and the GPIO11/12 outputs are fitted.
-// While false the three pins are left untouched and nothing reports target power.
-constexpr bool VTARGET_ENABLED = false;
+// Set true once the VTARGET divider (GPIO10) and the GPIO12 output are fitted.
+// While false GPIO10 and GPIO12 are left untouched and nothing reports target power.
+constexpr bool VTARGET_ENABLED = true;
 constexpr uint32_t VTARGET_R_TOP = 10000;
 constexpr uint32_t VTARGET_R_BOTTOM = 10000;
 constexpr uint32_t VTARGET_ON_MV = 1500;  // below this the target counts as unpowered
-constexpr uint32_t VTARGET_OFF_MV = 1300;  // GPIO11 drops below this (hysteresis)
-constexpr uint32_t VTARGET_5V_ON_MV = 4000;   // GPIO12 rises above this
+constexpr uint32_t VTARGET_OFF_MV = 1300;  // counts as unpowered again below this (hysteresis)
+constexpr uint32_t VTARGET_5V_ON_MV = 4000;   // counts as a 5 V target above this
 constexpr uint32_t VTARGET_5V_OFF_MV = 3800;  // and drops below this
-constexpr bool VTARGET_OUT_ACTIVE_HIGH = true;  // level of GPIO11/12 when true
+constexpr bool VTARGET_OUT_ACTIVE_HIGH = true;  // level that lights the GPIO12 LED
 
-// LED brightness when on, 1-255 (PWM duty).
-constexpr uint8_t LED_BLUE_LEVEL = 20;
+// LED brightness when on, 1-255 (PWM duty), and the pin level that lights each LED.
+constexpr uint8_t LED_BLUE_LEVEL = 255;
 constexpr uint8_t LED_GREEN_LEVEL = 255;
+constexpr bool LED_BLUE_ACTIVE_HIGH = true;    // GPIO11 LED goes to GND
+constexpr bool LED_GREEN_ACTIVE_HIGH = false;
 
 namespace pins {
 

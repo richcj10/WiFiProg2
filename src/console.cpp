@@ -18,6 +18,7 @@
 
 #include "config.h"
 #include "net.h"
+#include "isp_debug.h"
 #include "vtarget.h"
 
 namespace {
@@ -212,6 +213,46 @@ void scan() {
   prompt("Network number (Enter = cancel): ", Mode::PickScan);
 }
 
+uint8_t ispLineMask(String w) {
+  w.toLowerCase();
+  if (w == "reset" || w == "rst" || w == "tms") return ispdebug::LINE_RESET;
+  if (w == "sck" || w == "tck") return ispdebug::LINE_SCK;
+  if (w == "mosi" || w == "tdi") return ispdebug::LINE_MOSI;
+  if (w == "all") return ispdebug::LINE_RESET | ispdebug::LINE_SCK | ispdebug::LINE_MOSI;
+  return 0;
+}
+
+void ispCommand(String* a, int n) {
+  String w = a[1];
+  w.toLowerCase();
+  const char* usage = "ERR: isp pulse <reset|sck|mosi|all> [hz] | isp high|low <line> | isp reset | isp miso | isp stop";
+  if (w == "pulse" && n >= 3) {
+    uint8_t m = ispLineMask(a[2]);
+    if (!m) { con.println(usage); return; }
+    float hz = n >= 4 ? a[3].toFloat() : 1.0f;
+    if (hz <= 0) hz = 1.0f;
+    ispdebug::pulse(m, hz);
+    con.printf("Pulsing %s at %.2f Hz%s (RESET=GPIO%d/TMS, SCK=GPIO%d/TCK, MOSI=GPIO%d/TDI). \"isp stop\" to end.\n",
+               a[2].c_str(), hz, m == 7 ? " (SCK 2x, MOSI 4x)" : "", pins::ISP_RESET, pins::ISP_SCK, pins::ISP_MOSI);
+  } else if ((w == "high" || w == "low") && n >= 3) {
+    uint8_t m = ispLineMask(a[2]);
+    if (!m) { con.println(usage); return; }
+    ispdebug::hold(m, w == "high");
+    con.printf("Holding %s %s. \"isp stop\" to release.\n", a[2].c_str(), w == "high" ? "HIGH" : "LOW");
+  } else if (w == "reset") {
+    ispdebug::hold(ispdebug::LINE_RESET, ISP_RESET_VIA_FET);  // the FET inverts
+    con.printf("Target held in reset (TMS/GPIO%d %s): the AVR should stop. \"isp stop\" to let go.\n", pins::ISP_RESET,
+               ISP_RESET_VIA_FET ? "HIGH, via FET" : "LOW");
+  } else if (w == "stop" || w == "release") {
+    ispdebug::stop();
+    con.println("ICSP lines back to idle: the AVR runs normally.");
+  } else if (w == "miso") {
+    con.printf("MISO (GPIO%d / TDO) = %d\n", pins::ISP_MISO, ispdebug::misoLevel());
+  } else {
+    con.println(usage);
+  }
+}
+
 void help() {
   con.println("Commands:");
   con.println("  menu                     show the menu (or just press Enter)");
@@ -219,6 +260,14 @@ void help() {
   con.println("  status                   show Wi-Fi state and service addresses");
   con.println("  forget                   erase the saved network and open the setup portal");
   con.println("  reboot                   restart the ESP-Prog-2");
+  con.println("  led blue|green|12|all|off  force LEDs on (several names ok) to test them");
+  con.println("  led auto                 return the LEDs to normal status display");
+  con.println("  isp pulse <line> [hz]    square wave on an ICSP line: reset|sck|mosi|all (default 1 Hz;");
+  con.println("                           all = RESET at hz, SCK 2x, MOSI 4x)");
+  con.println("  isp high|low <line>      hold a TMS/TCK/TDI pin steady at that level");
+  con.println("  isp reset                hold the target in reset (handles the RESET FET)");
+  con.println("  isp miso                 read the MISO input level");
+  con.println("  isp stop                 ICSP lines back to idle, target runs (isp release too)");
 }
 
 void runCommand(const String& cmdLine) {
@@ -234,6 +283,32 @@ void runCommand(const String& cmdLine) {
   else if (cmd == "wifi" || cmd == "status") printStatus();
   else if (cmd == "forget") netRequestForget();
   else if (cmd == "reboot") reboot();
+  else if (cmd == "led" && n >= 2) {
+    // led <names...> : blue(=11) green 12 both(blue+green) all off auto
+    int m = 0;
+    bool bad = false;
+    for (int i = 1; i < n; i++) {
+      String w = a[i];
+      w.toLowerCase();
+      if (w == "blue" || w == "11") m |= LED_BIT_BLUE;
+      else if (w == "green") m |= LED_BIT_GREEN;
+      else if (w == "12") m |= LED_BIT_12;
+      else if (w == "both") m |= LED_BIT_BLUE | LED_BIT_GREEN;
+      else if (w == "all") m |= LED_BIT_BLUE | LED_BIT_GREEN | LED_BIT_12;
+      else if (w == "auto") m = -1;
+      else if (w != "off") bad = true;
+      if (m < 0) break;
+    }
+    if (bad) con.println("ERR: led blue|green|11|12|both|all|off|auto (several names allowed)");
+    else {
+      ledOverride(m);
+      if (m < 0) con.println("LEDs: auto (normal status display)");
+      else
+        con.printf("LEDs on: blue(GPIO%d)=%d green(GPIO%d)=%d GPIO%d=%d\n", pins::LED_BLUE, !!(m & LED_BIT_BLUE),
+                   pins::LED_GREEN, !!(m & LED_BIT_GREEN), pins::VTARGET_LED, !!(m & LED_BIT_12));
+    }
+  }
+  else if (cmd == "isp" && n >= 2) ispCommand(a, n);
   else if (cmd == "menu" || cmd == "m") { showMenu(); return; }
   else if (cmd == "help" || cmd == "?") help();
   else con.printf("ERR: unknown command \"%s\" (type help, or Enter for the menu)\n", a[0].c_str());

@@ -6,14 +6,20 @@ Wi-Fi programmer firmware for the Espressif **ESP-Prog-2** (its bridge ESP32-S3)
   `esptool --port rfc2217://espprog2.local:4000?ign_set_control write_flash ...`
 - **AVR over Wi-Fi**: STK500v1 (ArduinoISP) server on port 328, using the JTAG header as ICSP (3.3 V).
   `avrdude -c arduino -P net:espprog2.local:328 -p m328p ...`
+  Pins: TMS -> RESET, TCK -> SCK, TDI -> MOSI, TDO <- MISO. For 5 V targets put a level shifter on SCK/MOSI/MISO
+  (powered from VTarg on the 3.3 V side). `ISP_RESET_VIA_FET` in `src/config.h` selects RESET driven through an
+  N-FET (TMS high = target in reset, the default) or wired straight through. Tested on an ATmega2560 (Mega),
+  including burning its bootloader. To check wiring, the USB console has `isp pulse|high|low|reset|miso|stop`
+  (type `help`).
 - **PlatformIO uploads over Wi-Fi**: `tools/espprog2_upload.py` makes `pio run -t upload` go through the
   programmer, about 8x faster than plain esptool over RFC2217. See [Uploading from a PlatformIO project](#uploading-from-a-platformio-project).
 - **Image store**: everything flashed through the board is saved to LittleFS and can be flashed again from the web page.
 - **Web page** at `http://espprog2.local/`: status, stored images, uploads, ESP/AVR target reset, and a **Terminal** tab
   (target UART in the browser over a WebSocket on port 81). An ESP upload always takes the UART over from the terminal;
   the terminal resumes when it's done.
-- **LEDs**: blue = Wi-Fi (fast blink connecting, slow blink connected, double blink setup portal);
-  green = target activity, resets, and replay result.
+- **LEDs**: blue (GPIO11) = Wi-Fi + programming (solid connected, 10 Hz blink while programming a target, 1 Hz blink connecting, double blink setup portal);
+  green = target activity, resets, and replay result;
+  target power (GPIO12) = off unpowered, 1 Hz blink 3.3 V, 4 Hz blink 5 V, solid other voltage.
 
 ## Setup
 

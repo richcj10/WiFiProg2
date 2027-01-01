@@ -25,6 +25,7 @@
 #include "term.h"
 #include "vtarget.h"
 #include "display.h"
+#include "isp_debug.h"
 #include "web.h"
 
 AvrIsp isp;
@@ -72,7 +73,10 @@ void uartTask(void*) {
 
 void ispTask(void*) {
   sessionLoop(PORT_ISP, ispStats, replay::lockIsp, replay::unlockIsp, "isp",
-              [](WiFiClient& c) { isp.serve(c); });
+              [](WiFiClient& c) {
+                if (ispdebug::active()) ispdebug::stop();  // avrdude takes the pins back from a wiring test
+                isp.serve(c);
+              });
 }
 
 void checkWipeButton() {

@@ -60,6 +60,7 @@ class AvrIsp {
   bool tryPmode(uint32_t hz);
   void endPmode();
   void setReset(bool active);
+  void releaseReset();  // idle level for the RESET line (target running)
   uint8_t spi(uint8_t a, uint8_t b, uint8_t c, uint8_t d);
   uint32_t currentPage() const;
   String readSignatureHex();

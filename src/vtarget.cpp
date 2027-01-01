@@ -6,8 +6,8 @@ namespace {
 volatile uint32_t mv = 0;
 float avg = -1;
 uint32_t lastMs = 0;
-volatile bool okOut = false;  // GPIO11
-volatile bool hiOut = false;  // GPIO12
+volatile bool okOut = false;  // target powered: GPIO12 LED
+volatile bool hiOut = false;  // 5 V target (no output pin)
 
 void writeOut(int pin, bool on) { digitalWrite(pin, on == VTARGET_OUT_ACTIVE_HIGH ? HIGH : LOW); }
 
@@ -17,8 +17,15 @@ void updateOutputs() {
   else if (okOut && v < VTARGET_OFF_MV) okOut = false;
   if (!hiOut && v >= VTARGET_5V_ON_MV) hiOut = true;
   else if (hiOut && v < VTARGET_5V_OFF_MV) hiOut = false;
-  writeOut(pins::VTARGET_OK_OUT, okOut);
-  writeOut(pins::VTARGET_5V_OUT, hiOut);
+  if (ledOverrideActive()) return;  // console LED test owns GPIO12
+  // GPIO12 LED: off = unpowered, 1 Hz blink = 3.3 V target, 4 Hz blink = 5 V target,
+  // solid = powered at some other level (e.g. 1.8 V). Called every 50 ms, fine for 4 Hz.
+  uint32_t now = millis();
+  bool led = false;
+  if (hiOut) led = now % 250 < 125;
+  else if (okOut && v >= 2900 && v <= 3600) led = now % 1000 < 500;
+  else led = okOut;
+  writeOut(pins::VTARGET_LED, led);
 }
 
 uint32_t readOnce() {
@@ -29,16 +36,14 @@ uint32_t readOnce() {
 }  // namespace
 
 void vtargetBegin() {
-  if (!VTARGET_ENABLED) return;  // hardware not fitted: leave GPIO10/11/12 alone
+  if (!VTARGET_ENABLED) return;  // hardware not fitted: leave GPIO10/12 alone
   pinMode(pins::VTARGET, INPUT);
   analogReadResolution(12);
   analogSetPinAttenuation(pins::VTARGET, ADC_11db);  // 0 to ~3.1 V at the pin
   avg = readOnce();
   mv = avg;
-  writeOut(pins::VTARGET_OK_OUT, false);
-  writeOut(pins::VTARGET_5V_OUT, false);
-  pinMode(pins::VTARGET_OK_OUT, OUTPUT);
-  pinMode(pins::VTARGET_5V_OUT, OUTPUT);
+  writeOut(pins::VTARGET_LED, false);
+  pinMode(pins::VTARGET_LED, OUTPUT);
   updateOutputs();
 }
 
