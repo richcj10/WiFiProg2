@@ -164,6 +164,10 @@ bool start(uint32_t id, String& err) {
     err = "another replay is running";
     return false;
   }
+  if (m.type == "pic") {
+    err = "PIC / dsPIC programming is not available yet (image stored for later)";
+    return false;
+  }
   bool isEsp = m.type == "esp";
   if (!(isEsp ? lockUartTakeover() : lockIsp())) {
     err = isEsp ? "the UART bridge is in use (esptool session open)" : "the AVR ISP is in use (avrdude session open)";

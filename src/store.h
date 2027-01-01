@@ -5,7 +5,7 @@
 // Firmware image store on LittleFS.
 //   /img/<id>/meta.json   metadata
 //   /img/<id>/s<n>.bin    ESP32 segments (deflate stream as sent by esptool, or raw)
-//   /img/<id>/flash.rec   AVR flash chunks: [u32 byte addr][u16 len][data] ...
+//   /img/<id>/flash.rec   AVR / PIC HEX data: [u32 byte addr][u16 len][data] ... (addresses as in the HEX file)
 // Oldest unpinned images are evicted automatically when space runs out.
 
 struct EspSegment {
@@ -20,7 +20,7 @@ struct EspSegment {
 struct ImageMeta {
   uint32_t id = 0;
   String name;
-  String type;    // "esp" or "avr"
+  String type;    // "esp", "avr" or "pic"
   String source;  // "recorded" or "uploaded"
   uint32_t created = 0;  // unix time, 0 if the clock was not set
   bool pinned = false;

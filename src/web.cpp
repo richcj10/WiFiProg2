@@ -10,6 +10,7 @@
 //   POST /api/reset?target=avr reset the AVR target (pulse RESET on the ICSP header)
 //   POST /upload/esp?name=..&o0=0x1000&o1=..   multipart files f0..f3 (raw .bin at those offsets)
 //   POST /upload/avr?name=..                   multipart file "hex" (Intel HEX)
+//   POST /upload/pic?name=..                   multipart file "hex" (PIC / dsPIC Intel HEX, stored only for now)
 #include "web.h"
 
 #include <ArduinoJson.h>
@@ -85,6 +86,11 @@ select{font:inherit;padding:.3em .4em;border:1px solid var(--bd);border-radius:6
 <span>File</span><input type="file" id="ah" accept=".hex,.ihx"></div>
 <p class="mut small">Uploaded HEX files have no chip signature, so any connected part with a known page size is accepted. Fuses are not changed.</p>
 <button class="pri" onclick="upAvr()">Upload</button> <span id="au"></span></div>
+<div class="box"><b>PIC / dsPIC Intel HEX</b>
+<div class="grid" style="margin-top:.5em"><span>Name</span><input type="text" id="pn" placeholder="optional">
+<span>File</span><input type="file" id="ph" accept=".hex,.ihx"></div>
+<p class="mut small">Stored now; programming over LVP (dsPIC33 first) is being added.</p>
+<button class="pri" onclick="upPic()">Upload</button> <span id="pu"></span></div>
 
 <h2>Target</h2>
 <button onclick="rst(this,'/api/reset?boot=0','ESP target reset')">Reset ESP target</button> <button onclick="rst(this,'/api/reset?boot=1','ESP target reset into bootloader')">Reset ESP into bootloader</button> <button onclick="rst(this,'/api/reset?target=avr','AVR target reset')">Reset AVR target</button> <span id="rs"></span>
@@ -117,8 +123,8 @@ let timer;
 async function post(u){const r=await fetch(u,{method:'POST'});const t=await r.text();if(!r.ok)alert(t);return r.ok;}
 function fuses(m){const f=[];for(const[k,n]of[['lfuse','L'],['hfuse','H'],['efuse','E'],['lock','Lock']])if(m[k]>=0)f.push(n+'='+hex(m[k]));return f.length?'fuses '+f.join(' '):'';}
 function row(m,busy){
- const tgt=m.type=='esp'?(m.chip||'ESP (any)'):(m.signature?'AVR '+m.signature:'AVR (any)');
- const what=m.type=='esp'?m.segs.map(s=>hex(s.offset)+(s.md5?'':' (no verify)')).join(', '):kb(m.flashBytes)+' flash'+(fuses(m)?', '+fuses(m):'');
+ const tgt=m.type=='esp'?(m.chip||'ESP (any)'):m.type=='pic'?'PIC / dsPIC':(m.signature?'AVR '+m.signature:'AVR (any)');
+ const what=m.type=='pic'?kb(m.flashBytes)+' (HEX bytes)':m.type=='esp'?m.segs.map(s=>hex(s.offset)+(s.md5?'':' (no verify)')).join(', '):kb(m.flashBytes)+' flash'+(fuses(m)?', '+fuses(m):'');
  const when=m.created?new Date(m.created*1000).toLocaleString():'';
  return `<tr><td>${m.id}</td><td><a href="#" onclick="ren(${m.id},'${esc(m.name).replace(/'/g,"\\'")}');return false">${esc(m.name)}</a><div class="mut small">${m.source}</div></td>
  <td>${esc(tgt)}</td><td class="small">${esc(what)}</td><td>${kb(m.bytes)}</td><td class="small">${when}</td>
@@ -176,6 +182,11 @@ function upAvr(){
  const f=$('#ah').files[0];if(!f){alert('Choose a .hex file');return;}
  const fd=new FormData();fd.append('hex',f);
  send('/upload/avr?'+new URLSearchParams({name:$('#an').value||f.name}),fd,$('#au'));
+}
+function upPic(){
+ const f=$('#ph').files[0];if(!f){alert('Choose a .hex file');return;}
+ const fd=new FormData();fd.append('hex',f);
+ send('/upload/pic?'+new URLSearchParams({name:$('#pn').value||f.name}),fd,$('#pu'));
 }
 // ---- tabs
 function tab(n){for(const t of['prog','term']){$('#tab-'+t).hidden=t!=n;$('#tb-'+t).classList.toggle('on',t==n);}
@@ -404,10 +415,11 @@ void onUploadEsp() {
   }
 }
 
-void onUploadAvr() {
+// Intel HEX into flash.rec (byte addresses as in the file). Used for AVR and PIC images.
+void onUploadHex(const char* type) {
   HTTPUpload& u = srv->upload();
   if (u.status == UPLOAD_FILE_START) {
-    if (!up.active) uploadStart("avr");
+    if (!up.active) uploadStart(type);
     if (!up.ok || up.fileOpen) return;
     up.file = LittleFS.open(store::tmpDir("upload") + "/flash.rec", "w");
     if (!up.file) return uploadFail("cannot create file");
@@ -433,7 +445,7 @@ void finishUpload() {
   bool ok = up.active && up.ok;
   String err = up.active ? up.err : String("no file received");
   if (ok && up.meta.type == "esp" && up.meta.segs.empty()) ok = false, err = "no file received";
-  if (ok && up.meta.type == "avr" && !up.meta.flashBytes) ok = false, err = "HEX file contains no data";
+  if (ok && up.meta.type != "esp" && !up.meta.flashBytes) ok = false, err = "HEX file contains no data";
   up.active = false;
   if (up.fileOpen) up.file.close();
   up.fileOpen = false;
@@ -450,7 +462,7 @@ void finishUpload() {
       up.meta.name = "HEX upload";
     }
   }
-  if (up.meta.type == "avr") up.meta.name += " (" + String(up.meta.flashBytes / 1024.0f, 1) + " KB)";
+  if (up.meta.type != "esp") up.meta.name += " (" + String(up.meta.flashBytes / 1024.0f, 1) + " KB)";
   uint32_t id = store::commitTmp("upload", up.meta);
   if (!id) {
     srv->send(500, "text/plain", "could not save image");
@@ -571,5 +583,6 @@ void webInit(WebServer& web) {
   web.on("/api/rename", HTTP_POST, handleRename);
   web.on("/api/reset", HTTP_POST, handleReset);
   web.on("/upload/esp", HTTP_POST, finishUpload, onUploadEsp);
-  web.on("/upload/avr", HTTP_POST, finishUpload, onUploadAvr);
+  web.on("/upload/avr", HTTP_POST, finishUpload, [] { onUploadHex("avr"); });
+  web.on("/upload/pic", HTTP_POST, finishUpload, [] { onUploadHex("pic"); });
 }
